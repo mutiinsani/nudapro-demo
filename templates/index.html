@@ -305,17 +305,9 @@
                         'R$ ' + (data.usu_value || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
                     // Update desagio display
-                    const desagioMin = data.desagio_min || 0;
-                    const desagioMax = data.desagio_max;
+                    const desagio = data.desagio || 0;
                     let desagioText = '';
-
-                    if (desagioMax === null || desagioMax === undefined) {
-                        // Show only desagio_min
-                        desagioText = (desagioMin).toFixed(2) + '%';
-                    } else {
-                        // Show as range desagio_min - desagio_max
-                        desagioText = (desagioMax).toFixed(2) + '% - ' + (desagioMin).toFixed(2) + '%';
-                    }
+                    desagioText = (desagio).toFixed(2) + '%';
 
                     document.getElementById('desagioRange').textContent = desagioText;
 

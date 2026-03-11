@@ -16,6 +16,7 @@ API_KEY = os.getenv("NIVU_API_KEY")
 API_URL = f"https://api.nivu.com.br/v1/pricing-app/inference/udata-api/{API_KEY}"
 NIVU_SEARCH_API = f"https://api.nivu.com.br/v1/pricing-app/inference/places/{API_KEY}"
 DISCOUNT_RATE = 0.12  # 12% annual discount rate
+REGIONAL_YIELD = 0.065
 
 itbiDF = pd.read_csv('itbi_residential.csv')
 mort_male = pd.read_csv('mort_male.csv')
@@ -200,7 +201,7 @@ def calculate_price():
         }
         
         # Get NIVU valuation
-        print("payload:", nivu_payload)
+        print("payload (SALES):", nivu_payload)
         nivu_result = nivu_valuation(nivu_payload)
         
         if not nivu_result:
@@ -211,13 +212,21 @@ def calculate_price():
         
         nivu_pricing = nivu_result.get("pricing", {})
         nivu_score = nivu_result.get("score", {})
-        
         nivu_price = nivu_pricing.get("inference", 0)
-        # nivu_median = nivu_pricing.get("price", 0)
         nivu_liquidity_label = nivu_score.get("fit", "N/A")
         nivu_liquidity_value = nivu_score.get("value", 0)
         print(f"  Liquidity: {nivu_liquidity_label} ({nivu_liquidity_value})")
         
+        nivu_payload_rental = nivu_payload.copy()
+        nivu_payload_rental["business"] = 2
+        nivu_payload_rental["unitPrice"] = 0
+        print("payload (RENTAL):", nivu_payload_rental)
+        
+        nivu_rental_result = nivu_valuation(nivu_payload_rental)
+        nivu_rent = 0
+        if nivu_rental_result:
+            nivu_rental_pricing = nivu_rental_result.get("pricing", {})
+            nivu_rent = nivu_rental_pricing.get("inference", 0)
         
         # Get ITBI price
         itbi_avg, itbi_min, itbi_max = get_itbi_price(
@@ -232,17 +241,17 @@ def calculate_price():
         
         age = (datetime.now() - dob).days // 365
         print(f"  Personal Info - Name: {name}, Email: {email}, Age: {age}, Gender: {gender}")
+        
         # Calculate desagio or other adjustments if needed
-        usu_value, bare_value, desagio_min, desagio_max = calculate_desagio(nivu_price, itbi_avg, itbi_min,itbi_max, gender, age)
+        usu_value, bare_value, desagio = calculate_desagio(nivu_price, nivu_rent, itbi_avg, gender, age)
         print(f"  Usufruct Value: {usu_value}, Bare Property Value: {bare_value}")
-        print(f"  Desagio Min: {desagio_min}, Desagio Max: {desagio_max}")
+        print(f"  Desagio: {desagio}")
         
         
         result = jsonify({
             'success': True,
             'nivu_price': nivu_price,
-            'desagio_min': desagio_min,
-            'desagio_max': desagio_max,
+            'desagio': desagio,
             'usu_value': usu_value,
             'bare_value': bare_value,
             'personal_info': {
@@ -298,7 +307,7 @@ def get_usufruct_percentage(actuarial_factor: float, discount_rate: float = 0.12
     usufruct_percentage = min(actuarial_factor / perpetuity_factor, 1.0)
     return usufruct_percentage
 
-def calculate_desagio(nivu_price, itbi_avg, itbi_min,itbi_max, gender, age):
+def calculate_desagio(nivu_price, nivu_rent, itbi_avg, gender, age):
     """
     Calculate property prices based on usufruct percentage, NIVU and ITBI values.
     """
@@ -309,29 +318,33 @@ def calculate_desagio(nivu_price, itbi_avg, itbi_min,itbi_max, gender, age):
     )
     print("  Actuarial Factor:", actuarial_factor)
     
-    usu_pct = get_usufruct_percentage(
-        actuarial_factor=actuarial_factor,
-        discount_rate=DISCOUNT_RATE
-    )
-    print("  Usufruct Percentage:", usu_pct)
+    if  nivu_price > 0 and nivu_rent > 0:
+        print("  TIER 1: RENT + SALES from NIVU")
+        annual_rent = nivu_rent
+        property_value_for_calc = nivu_price
+    elif nivu_price > 0 and itbi_avg > 0:
+        print("  TIER 2: SALES only - NIVU vs ITBI comparison")
+        variance = abs(nivu_price - itbi_avg) / itbi_avg * 100 if itbi_avg else 0
+        print("  Variance between NIVU and ITBI Avg:", variance)
     
-    variance = abs(nivu_price - itbi_avg) / itbi_avg * 100 if itbi_avg else 0
-    print("  Variance between NIVU and ITBI Avg:", variance)
+        if variance > 10:
+            property_value_for_calc = itbi_avg  # Use ITBI as more reliable
+        else:
+            property_value_for_calc = nivu_price  # NIVU and ITBI are aligned
+        annual_rent = property_value_for_calc * REGIONAL_YIELD
+    elif nivu_price > 0:
+        print("  TIER 3: NIVU SALES only - No ITBI data")
+        annual_rent = nivu_price * REGIONAL_YIELD
+        property_value_for_calc = nivu_price 
+    else:
+        print("  TIER 4: Insufficient Data - Cannot calculate")
+        return None
     
-    usu_value = nivu_price * usu_pct
-    bare_value = nivu_price - usu_value
-    
-    desagio_min = usu_value / nivu_price * 100 if nivu_price else 0
-    desagio_max = None
-    
-    if variance > 10:
-        desagio_min = usu_value / itbi_min * 100 if itbi_min else 0
-        desagio_max = usu_value / itbi_max * 100 if itbi_max else 0
-        if desagio_min > 95:
-            desagio_min = usu_value / itbi_avg * 100 if itbi_avg else 0
-            
-
-    return usu_value, bare_value, desagio_min, desagio_max
+    usu_value = annual_rent * actuarial_factor
+    bare_value = property_value_for_calc - usu_value
+    desagio = (usu_value / property_value_for_calc * 100) if property_value_for_calc else 0
+        
+    return usu_value, bare_value, desagio
 
 
 if __name__ == '__main__':
