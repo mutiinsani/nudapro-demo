@@ -216,17 +216,20 @@ def calculate_price():
         nivu_liquidity_label = nivu_score.get("fit", "N/A")
         nivu_liquidity_value = nivu_score.get("value", 0)
         print(f"  Liquidity: {nivu_liquidity_label} ({nivu_liquidity_value})")
+        print(f"  NIVU Price: R$ {nivu_price}")
         
         nivu_payload_rental = nivu_payload.copy()
         nivu_payload_rental["business"] = 2
         nivu_payload_rental["unitPrice"] = 0
         print("payload (RENTAL):", nivu_payload_rental)
-        
+
         nivu_rental_result = nivu_valuation(nivu_payload_rental)
         nivu_rent = 0
         if nivu_rental_result:
             nivu_rental_pricing = nivu_rental_result.get("pricing", {})
             nivu_rent = nivu_rental_pricing.get("inference", 0)
+        
+        print(f"  NIVU Rental Price: R$ {nivu_rent}")
         
         # Get ITBI price
         itbi_avg, itbi_min, itbi_max = get_itbi_price(
@@ -240,6 +243,9 @@ def calculate_price():
         print(f"  ITBI Price Range: R$ {itbi_min} - R$ {itbi_max}")
         
         age = (datetime.now() - dob).days // 365
+        if age > 90:
+            age = 90  # Cap age at 90 for actuarial calculations
+            
         print(f"  Personal Info - Name: {name}, Email: {email}, Age: {age}, Gender: {gender}")
         
         # Calculate desagio or other adjustments if needed
@@ -320,7 +326,7 @@ def calculate_desagio(nivu_price, nivu_rent, itbi_avg, gender, age):
     
     if  nivu_price > 0 and nivu_rent > 0:
         print("  TIER 1: RENT + SALES from NIVU")
-        annual_rent = nivu_rent
+        annual_rent = nivu_rent*12
         property_value_for_calc = nivu_price
     elif nivu_price > 0 and itbi_avg > 0:
         print("  TIER 2: SALES only - NIVU vs ITBI comparison")
